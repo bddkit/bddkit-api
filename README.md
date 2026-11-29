@@ -21,7 +21,7 @@ resources:
 
 ## Steps
 
-`bddkit steps list api --config <suite>` and `bddkit steps list srp --config <suite>` print every step the two groups add; `--filter <text>` narrows the list and `-v` adds a line of description under each step. They cover building a request (headers, query, body, form, `I attach the file`), sending it, the response assertions (status, headers, JSON, XML and HTML bodies, with the eventual forms that poll), reading the response (`extract … from JSON`, `from cookies`, `Print response …`), signing the next request with Hawk, and the four SRP steps.
+`bddkit steps list api --config <suite>` and `bddkit steps list srp --config <suite>` print every step the two groups add; `--filter <text>` narrows the list and `-v` adds a line of description under each step. They cover building a request (headers, query, body, form, `I attach the file`), sending it, the response assertions (status, headers, JSON, XML and HTML bodies, with the eventual forms that poll), reading the response (`extract … from JSON`, `from cookies`, `from response header`, `Print response …`), signing the next request with Hawk, and the four SRP steps.
 
 ### Uploading a file
 

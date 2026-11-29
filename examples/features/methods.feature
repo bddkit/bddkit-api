@@ -41,6 +41,8 @@ Feature: every HTTP method against the mock API
       Then the response code is 201
       And I am not collecting evidence
       And the "Location" response header is "/posts/101"
+      And extract "Location" from response header as "postUrl"
+      And variable "postUrl" should be equal to "/posts/101"
       And extract "id" from JSON as "postId"
       And variable "postId" should be equal to "101"
 

@@ -60,9 +60,11 @@ pub enum Step {
     SrpVerifierWithSalt,
     SrpStartLogin,
     SrpCompleteLogin,
+    ExtractHeader,
+    ExtractHeaderGlobal,
 }
 
-const ALL: [Step; 45] = [
+const ALL: [Step; 47] = [
     Step::Request,
     Step::ResponseCode,
     Step::RequestUsing,
@@ -108,6 +110,8 @@ const ALL: [Step; 45] = [
     Step::SrpVerifierWithSalt,
     Step::SrpStartLogin,
     Step::SrpCompleteLogin,
+    Step::ExtractHeader,
+    Step::ExtractHeaderGlobal,
 ];
 
 impl Step {
@@ -236,6 +240,14 @@ impl Step {
             Step::ExtractCookieGlobal => read::extract_spec(
                 r#"extract "{cookie}" from cookies as "{name}" global"#,
                 "reads a response cookie into a variable the whole file can see",
+            ),
+            Step::ExtractHeader => read::extract_spec(
+                r#"extract "{header}" from response header as "{name}""#,
+                "reads a response header into a variable, the first line of a repeated one",
+            ),
+            Step::ExtractHeaderGlobal => read::extract_spec(
+                r#"extract "{header}" from response header as "{name}" global"#,
+                "reads a response header into a variable the whole file can see",
             ),
             Step::ExtractMarkup => read::extract_spec(
                 r#"extract "{selector}" from response body as "{name}""#,
@@ -499,6 +511,8 @@ fn run_step(step: Step, state: &mut State, call: &Call) -> Result<Reply, Reply> 
         Step::ExtractJsonGlobal => extract(state, call, read::extract_json, true),
         Step::ExtractCookie => extract(state, call, read::extract_cookie, false),
         Step::ExtractCookieGlobal => extract(state, call, read::extract_cookie, true),
+        Step::ExtractHeader => extract(state, call, read::extract_header, false),
+        Step::ExtractHeaderGlobal => extract(state, call, read::extract_header, true),
         Step::ExtractMarkup => extract(state, call, read::select, false),
         Step::PrintHeaders => print(state, |ex| Ok(read::print_headers(ex))),
         Step::PrintBody => print(state, read::print_body),
@@ -667,6 +681,8 @@ fn check(step: Step, ex: &Exchange, call: &Call) -> AttemptResult {
         | Step::ExtractJsonGlobal
         | Step::ExtractCookie
         | Step::ExtractCookieGlobal
+        | Step::ExtractHeader
+        | Step::ExtractHeaderGlobal
         | Step::ExtractMarkup
         | Step::PrintHeaders
         | Step::PrintBody

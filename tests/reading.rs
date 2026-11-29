@@ -162,6 +162,14 @@ async fn a_failed_extract_sets_nothing_and_names_its_class() {
             "cookie \"jwt_token\" not found in the response",
         ),
         (
+            "    When I request \"/ping\"\n    Then extract \"X-Absent\" from response header as \"x\"\n",
+            "response header \"X-Absent\" not found",
+        ),
+        (
+            "    Then extract \"ETag\" from response header as \"x\"\n",
+            "no request has been sent yet",
+        ),
+        (
             "    When I request \"/html\"\n    Then extract \".missing\" from response body as \"x\"\n",
             "matched no elements",
         ),
@@ -204,6 +212,15 @@ fn doctor_hints_at_an_extract_after_an_include_but_not_at_an_assertion() {
         "{text}"
     );
     assert!(!text.contains("only.feature:5"), "{text}");
+
+    let caller = caller.replace("from JSON", "from response header");
+    let (code, text) = doctor_pair("doctor-extract-header", &caller, HELPER);
+    assert_eq!(code, Some(0), "{text}");
+    assert!(text.contains("only.feature:4"), "{text}");
+    assert!(
+        text.contains("reads the response the include left behind"),
+        "{text}"
+    );
 }
 
 #[test]
@@ -237,6 +254,8 @@ fn the_steps_are_listed_under_api() {
         "extract \"<path>\" from JSON as \"<name>\" global",
         "extract \"<cookie>\" from cookies as \"<name>\"",
         "extract \"<selector>\" from response body as \"<name>\"",
+        "extract \"<header>\" from response header as \"<name>\"",
+        "extract \"<header>\" from response header as \"<name>\" global",
         "Print response headers",
         "Print response body as \"<path>\"",
     ] {
@@ -254,4 +273,35 @@ async fn a_global_cookie_extract_survives_the_scenario() {
     let cfg = api_project("extract-cookie-global", &base, &feature, "", "");
     let (code, stdout, stderr) = run(&bin, &cfg, &[]);
     assert_eq!(code, 0, "{stdout}{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_repeated_header_gives_its_first_line_and_a_global_extract_keeps_it() {
+    let bin = require_bddkit!();
+    let base = common::stub::spawn().await;
+    let feature = "Feature: f\n  Scenario: a\n    When I request \"/links\"\n    Then extract \"X-TAG\" from response header as \"kept\" global\n    And extract \"x-tag\" from response header as \"local\"\n    And variable \"local\" should be equal to \"a\"\n  Scenario: b\n    Then variable \"kept\" should be equal to \"a\"\n";
+    let cfg = api_project("extract-header", &base, feature, "", "");
+    let (code, stdout, stderr) = run(&bin, &cfg, &[]);
+    assert_eq!(code, 0, "{stdout}{stderr}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn an_extracted_sensitive_header_stays_masked() {
+    let bin = require_bddkit!();
+    let base = common::stub::spawn().await;
+    // The failing assertion quotes the value; `x-trace` is the control that
+    // shows an extracted value does reach the output.
+    for (header, shown) in [("Set-Cookie", false), ("X-Trace", true)] {
+        let steps = format!(
+            "{LOGIN}    Then extract \"{header}\" from response header as \"h\"\n    And variable \"h\" should be equal to \"nothing\"\n"
+        );
+        let cfg = api_project("extract-masked", &base, &scenario(&steps), "", "");
+        let (code, events) = common::events::run_with_events(&bin, &cfg, &[]);
+        assert_eq!(code, 1, "{events:?}");
+        let (_, stdout, _) = run(&bin, &cfg, &[]);
+        let value = if shown { "trace-1" } else { "tok-abc" };
+        let stream = serde_json::to_string(&events).expect("JSON");
+        assert_eq!(stream.contains(value), shown, "{stream}");
+        assert_eq!(stdout.contains(value), shown, "{stdout}");
+    }
 }

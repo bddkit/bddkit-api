@@ -52,7 +52,7 @@ pub fn response_code(ex: &Exchange, expected: &str) -> AttemptResult {
 
 /// Every value of a response header, one per line the server sent, matched by
 /// name case-insensitively.
-fn header_values<'a>(ex: &'a Exchange, name: &str) -> Vec<&'a str> {
+pub(crate) fn header_values<'a>(ex: &'a Exchange, name: &str) -> Vec<&'a str> {
     ex.response_headers
         .iter()
         .filter(|(k, _)| k.eq_ignore_ascii_case(name))
