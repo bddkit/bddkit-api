@@ -11,7 +11,7 @@ concurrency:
 env:
   CARGO_TERM_COLOR: always
   # The host the plugin is tested against: a bddkit release. Raise it when a newer one is out.
-  HOST_TAG: v0.6.0
+  HOST_TAG: v0.6.1
   # The release the gate runs: the archive users install, not a build of the
   # checkout. Raise it with each candidate; a fix reaches the gate in the next one.
   PLUGIN_TAG: v0.1.0
