@@ -153,7 +153,7 @@ impl Step {
                 r#"the "{name}" response header contains "{text:any}""#,
                 "asserts a response header's value contains this text — on any line, when the header repeats",
             ),
-            Step::ResponseHeaderNotContains => assert_spec(
+            Step::ResponseHeaderNotContains => negative_assert_spec(
                 r#"the "{name}" response header does not contain "{text:any}""#,
                 "asserts no line of a response header contains this text — passes when the header is absent",
             ),
@@ -161,7 +161,7 @@ impl Step {
                 r#"the "{name}" response header matches "{pattern:any}""#,
                 "asserts a response header's value matches this regular expression — on any line, when the header repeats",
             ),
-            Step::ResponseHeaderNotMatches => assert_spec(
+            Step::ResponseHeaderNotMatches => negative_assert_spec(
                 r#"the "{name}" response header does not match "{pattern:any}""#,
                 "asserts no line of a response header matches this regular expression — passes when the header is absent",
             ),
@@ -169,27 +169,27 @@ impl Step {
                 r#"the JSON node "{path}" should exist"#,
                 "asserts the response body has a node at this JSON path",
             ),
-            Step::JsonNodeNotExists => assert_spec(
+            Step::JsonNodeNotExists => negative_assert_spec(
                 r#"the JSON node "{path}" should not exist"#,
                 "asserts the response body has no node at this JSON path — a null value still counts as existing",
             ),
-            Step::JsonNodeIsNull => assert_spec(
+            Step::JsonNodeIsNull => negative_assert_spec(
                 r#"the JSON node "{path}" should be null"#,
                 "asserts the node at this JSON path exists and is JSON null",
             ),
-            Step::JsonNodeNotNull => assert_spec(
+            Step::JsonNodeNotNull => negative_assert_spec(
                 r#"the JSON node "{path}" should not be null"#,
                 "asserts the node at this JSON path exists and is not JSON null",
             ),
-            Step::ResponseBodyNotContainsJson => assert_spec(
+            Step::ResponseBodyNotContainsJson => negative_assert_spec(
                 "the response body does not contain JSON:",
                 "asserts the response body does not contain this JSON — same subset/order-independent matching as `contains`, inverted",
             ),
-            Step::JsonNodeNotContainsSubstring => assert_spec(
+            Step::JsonNodeNotContainsSubstring => negative_assert_spec(
                 r#"the JSON node "{path}" should not contain "{substring}""#,
                 "asserts a string node does not contain this substring",
             ),
-            Step::ResponseBodyEmpty => assert_spec(
+            Step::ResponseBodyEmpty => negative_assert_spec(
                 "the response body should be empty",
                 "asserts the response body is empty",
             ),
@@ -197,7 +197,7 @@ impl Step {
                 r#"the response body contains "{text}""#,
                 "asserts the raw response body contains this text — works for any content type",
             ),
-            Step::ResponseBodyNotContains => assert_spec(
+            Step::ResponseBodyNotContains => negative_assert_spec(
                 r#"the response body does not contain "{text}""#,
                 "asserts the raw response body does not contain this text",
             ),
@@ -205,7 +205,7 @@ impl Step {
                 r#"the response body matches "{pattern}""#,
                 "asserts the raw response body matches this regular expression",
             ),
-            Step::ResponseBodyNotMatches => assert_spec(
+            Step::ResponseBodyNotMatches => negative_assert_spec(
                 r#"the response body does not match "{pattern}""#,
                 "asserts the raw response body does not match this regular expression",
             ),
@@ -217,7 +217,7 @@ impl Step {
                 r#"the response body has element "{selector}" with text "{text}""#,
                 "asserts the matched elements' text, newline-joined if more than one, equals this value exactly",
             ),
-            Step::ResponseBodyNotHasElement => assert_spec(
+            Step::ResponseBodyNotHasElement => negative_assert_spec(
                 r#"the response body does not have element "{selector}""#,
                 "asserts no element matches this selector in the response body",
             ),
@@ -330,6 +330,14 @@ fn assert_spec(expression: &str, description: &str) -> Value {
         "expression": expression, "group": "api", "kind": "assertion",
         "description": description, "reads": ["response"], "sets_vars": [],
     })
+}
+
+/// An assertion that passes when something is absent or does not match, so a
+/// green run can show that it may have checked nothing.
+fn negative_assert_spec(expression: &str, description: &str) -> Value {
+    let mut spec = assert_spec(expression, description);
+    spec["negative"] = json!(true);
+    spec
 }
 
 fn build_spec(expression: &str, description: &str) -> Value {
@@ -743,6 +751,39 @@ mod tests {
             let step = Step::from_index(u32::try_from(index).expect("small")).expect("step");
             assert_eq!(spec["expression"], step.spec()["expression"]);
         }
+    }
+
+    #[test]
+    fn exactly_these_assertions_are_negative() {
+        let listed: Vec<Value> = serde_json::from_str(&list_json()).expect("JSON");
+        let mut negative = Vec::new();
+        for spec in &listed {
+            if spec["negative"] == json!(true) {
+                assert_eq!(spec["kind"], "assertion", "{spec}");
+                negative.push(spec["expression"].as_str().expect("expression"));
+            } else {
+                assert!(
+                    spec["negative"].is_null() || spec["negative"] == json!(false),
+                    "{spec}"
+                );
+            }
+        }
+        assert_eq!(
+            negative,
+            [
+                r#"the "{name}" response header does not contain "{text:any}""#,
+                r#"the "{name}" response header does not match "{pattern:any}""#,
+                r#"the JSON node "{path}" should not exist"#,
+                r#"the JSON node "{path}" should be null"#,
+                r#"the JSON node "{path}" should not be null"#,
+                "the response body does not contain JSON:",
+                r#"the JSON node "{path}" should not contain "{substring}""#,
+                "the response body should be empty",
+                r#"the response body does not contain "{text}""#,
+                r#"the response body does not match "{pattern}""#,
+                r#"the response body does not have element "{selector}""#,
+            ]
+        );
     }
 
     #[test]
