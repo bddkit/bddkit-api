@@ -6,6 +6,7 @@
 use bddkit_crate_json::path;
 use serde_json::{Value, json};
 
+use crate::assert::header_values;
 use crate::markup::{self, BodyKind, MarkupError};
 use crate::reply::{Class, Reply};
 use crate::state::Exchange;
@@ -54,6 +55,15 @@ pub fn extract_cookie(ex: &Exchange, name: &str) -> Result<String, Failure> {
         .find(|(cookie, _)| cookie.trim() == name)
         .map(|(_, value)| value.trim().to_string())
         .ok_or_else(|| assertion(format!("cookie {name:?} not found in the response")))
+}
+
+/// The first line of this header: the assertions accept any line, an extract
+/// needs one value.
+pub fn extract_header(ex: &Exchange, name: &str) -> Result<String, Failure> {
+    header_values(ex, name)
+        .first()
+        .map(|value| (*value).to_string())
+        .ok_or_else(|| assertion(format!("response header {name:?} not found")))
 }
 
 /// An XPath may select a computed value here, not only a node-set.
@@ -161,6 +171,16 @@ mod tests {
             api: "main".into(),
             sensitive_headers: vec!["set-cookie".into()],
         }
+    }
+
+    #[test]
+    fn a_header_is_found_in_any_case_and_a_repeated_one_gives_its_first_line() {
+        let ex = exchange("text/plain", "", &[("X-Tag", "a"), ("x-tag", "b")]);
+        assert_eq!(extract_header(&ex, "X-TAG").as_deref(), Ok("a"));
+        assert_eq!(
+            extract_header(&ex, "ETag"),
+            Err(assertion("response header \"ETag\" not found"))
+        );
     }
 
     #[test]

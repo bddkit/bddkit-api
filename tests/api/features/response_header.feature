@@ -13,6 +13,11 @@ Feature: response header text steps
     When I request "/links"
     Then the "Link" response header contains "</llms.txt>; rel="describedby""
 
+  Scenario: a header read into a variable, the first line of a repeated one
+    When I request "/links"
+    Then extract "X-TAG" from response header as "tag"
+    And variable "tag" should be equal to "a"
+
   Scenario: a missing header only satisfies the negative steps
     When I request "/links"
     Then the "X-Absent" response header does not contain "a"
