@@ -303,8 +303,7 @@ pub extern "C" fn bddkit_failure_context(handle: u64) -> *mut c_char {
 }
 
 /// Before the first request, for every plugin step the suite holds, with
-/// nothing interpolated. Only a literal attachment path and a literal JSON path
-/// can be refused here.
+/// nothing interpolated. Only a literal attachment path can be refused here.
 fn validate_step(step_index: u32, request: &str) -> String {
     let Some(step) = Step::from_index(step_index) else {
         return reply::err("unknown step");

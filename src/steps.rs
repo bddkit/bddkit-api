@@ -62,12 +62,9 @@ pub enum Step {
     SrpCompleteLogin,
     ExtractHeader,
     ExtractHeaderGlobal,
-    JsonNodeCount,
-    JsonNodeAtLeast,
-    JsonNodeAtMost,
 }
 
-const ALL: [Step; 50] = [
+const ALL: [Step; 47] = [
     Step::Request,
     Step::ResponseCode,
     Step::RequestUsing,
@@ -115,9 +112,6 @@ const ALL: [Step; 50] = [
     Step::SrpCompleteLogin,
     Step::ExtractHeader,
     Step::ExtractHeaderGlobal,
-    Step::JsonNodeCount,
-    Step::JsonNodeAtLeast,
-    Step::JsonNodeAtMost,
 ];
 
 impl Step {
@@ -177,31 +171,19 @@ impl Step {
             ),
             Step::JsonNodeExists => assert_spec(
                 r#"the JSON node "{path}" should exist"#,
-                "asserts a JSON path selects at least one node of the response body",
+                "asserts the response body has a node at this JSON path",
             ),
             Step::JsonNodeNotExists => negative_assert_spec(
                 r#"the JSON node "{path}" should not exist"#,
-                "asserts a JSON path selects no node of the response body — a null value still counts as existing",
+                "asserts the response body has no node at this JSON path — a null value still counts as existing",
             ),
             Step::JsonNodeIsNull => negative_assert_spec(
                 r#"the JSON node "{path}" should be null"#,
-                "asserts the one node a JSON path selects is JSON null",
+                "asserts the node at this JSON path exists and is JSON null",
             ),
             Step::JsonNodeNotNull => negative_assert_spec(
                 r#"the JSON node "{path}" should not be null"#,
-                "asserts the one node a JSON path selects is not JSON null",
-            ),
-            Step::JsonNodeCount => assert_spec(
-                r#"the JSON node "{path}" should have {count:uint} elements"#,
-                "asserts a JSON path selects exactly this many elements: the length of the array a key or an index leads to, the number of matches of a filter",
-            ),
-            Step::JsonNodeAtLeast => assert_spec(
-                r#"the JSON node "{path}" should have at least {count:uint} elements"#,
-                "asserts a JSON path selects at least this many elements, counted as for `should have N elements`",
-            ),
-            Step::JsonNodeAtMost => assert_spec(
-                r#"the JSON node "{path}" should have at most {count:uint} elements"#,
-                "asserts a JSON path selects at most this many elements, counted as for `should have N elements`",
+                "asserts the node at this JSON path exists and is not JSON null",
             ),
             Step::ResponseBodyNotContainsJson => negative_assert_spec(
                 "the response body does not contain JSON:",
@@ -517,9 +499,6 @@ fn run_step(step: Step, state: &mut State, call: &Call) -> Result<Reply, Reply> 
         | Step::JsonNodeNotNull
         | Step::ResponseBodyNotContainsJson
         | Step::JsonNodeNotContainsSubstring
-        | Step::JsonNodeCount
-        | Step::JsonNodeAtLeast
-        | Step::JsonNodeAtMost
         | Step::ResponseBodyEmpty
         | Step::ResponseBodyContains
         | Step::ResponseBodyNotContains
@@ -551,40 +530,14 @@ fn srp_params(state: &State) -> Result<std::sync::Arc<crate::srp::SrpParams>, Re
         .map_err(|error| Reply::failed(Class::Input, error))
 }
 
-/// Before the first request: a literal attachment path must be a file and a
-/// literal JSON path must parse. A path holding a `<<variable>>` can only be
-/// checked once it is interpolated, so the step reports it then. `Print
-/// response body as` is left out: for an XML or HTML body its argument is not
-/// a JSON path, and the body is not known yet.
+/// Before the first request: a literal attachment path must be a file.
+/// Nothing else can be refused without a value.
 pub fn validate(step: Step, request: &Value) -> Result<(), String> {
-    let first = request["args"][0].as_str().unwrap_or_default();
-    if step == Step::Attach {
-        return upload::validate(first, request["source_dir"].as_str().unwrap_or_default());
-    }
-    let counts = matches!(
-        step,
-        Step::JsonNodeCount | Step::JsonNodeAtLeast | Step::JsonNodeAtMost
-    );
-    let one_or_none = matches!(
-        step,
-        Step::JsonNodeExists
-            | Step::JsonNodeNotExists
-            | Step::JsonNodeIsNull
-            | Step::JsonNodeNotNull
-            | Step::JsonNodeNotContainsSubstring
-    );
-    // `extract` stores a count, the count steps count; the rest read nodes.
-    let extracts = matches!(step, Step::ExtractJson | Step::ExtractJsonGlobal);
-    if !(counts || one_or_none || extracts) || first.contains("<<") {
+    if step != Step::Attach {
         return Ok(());
     }
-    bddkit_crate_json::path::validate(first).map_err(|e| format!("invalid JSON path: {e}"))?;
-    if one_or_none && first.ends_with('#') {
-        return Err(format!(
-            "the path {first:?} ends in #, which is a number and not a node; use a \"should have N elements\" step"
-        ));
-    }
-    Ok(())
+    let file = request["args"][0].as_str().unwrap_or_default();
+    upload::validate(file, request["source_dir"].as_str().unwrap_or_default())
 }
 
 /// The last response, for a step that only reads it. Never replayed.
@@ -700,15 +653,6 @@ fn check(step: Step, ex: &Exchange, call: &Call) -> AttemptResult {
         Step::JsonNodeNotContainsSubstring => {
             assert::json_node_not_contains(ex, call.need(0)?, call.need(1)?)
         }
-        Step::JsonNodeCount => {
-            assert::json_node_count(ex, call.need(0)?, call.need(1)?, assert::Count::Exactly)
-        }
-        Step::JsonNodeAtLeast => {
-            assert::json_node_count(ex, call.need(0)?, call.need(1)?, assert::Count::AtLeast)
-        }
-        Step::JsonNodeAtMost => {
-            assert::json_node_count(ex, call.need(0)?, call.need(1)?, assert::Count::AtMost)
-        }
         Step::ResponseBodyEmpty => assert::body_empty(ex),
         Step::ResponseBodyContains => assert::body_contains_text(ex, call.need(0)?, false),
         Step::ResponseBodyNotContains => assert::body_contains_text(ex, call.need(0)?, true),
@@ -811,5 +755,203 @@ fn request(state: &mut State, call: &Call, method: &str, path: &str) -> Reply {
 }
 
 #[cfg(test)]
-#[path = "steps_tests.rs"]
-mod tests;
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_listed_step_has_an_index_and_the_next_one_has_none() {
+        let listed: Vec<Value> = serde_json::from_str(&list_json()).expect("JSON");
+        assert_eq!(listed.len(), ALL.len());
+        assert!(Step::from_index(u32::try_from(ALL.len()).expect("small")).is_none());
+        for (index, spec) in listed.iter().enumerate() {
+            let step = Step::from_index(u32::try_from(index).expect("small")).expect("step");
+            assert_eq!(spec["expression"], step.spec()["expression"]);
+        }
+    }
+
+    #[test]
+    fn exactly_these_assertions_are_negative() {
+        let listed: Vec<Value> = serde_json::from_str(&list_json()).expect("JSON");
+        let mut negative = Vec::new();
+        for spec in &listed {
+            if spec["negative"] == json!(true) {
+                assert_eq!(spec["kind"], "assertion", "{spec}");
+                negative.push(spec["expression"].as_str().expect("expression"));
+            } else {
+                assert!(
+                    spec["negative"].is_null() || spec["negative"] == json!(false),
+                    "{spec}"
+                );
+            }
+        }
+        assert_eq!(
+            negative,
+            [
+                r#"the "{name}" response header does not contain "{text:any}""#,
+                r#"the "{name}" response header does not match "{pattern:any}""#,
+                r#"the JSON node "{path}" should not exist"#,
+                r#"the JSON node "{path}" should be null"#,
+                r#"the JSON node "{path}" should not be null"#,
+                "the response body does not contain JSON:",
+                r#"the JSON node "{path}" should not contain "{substring}""#,
+                "the response body should be empty",
+                r#"the response body does not contain "{text}""#,
+                r#"the response body does not match "{pattern}""#,
+                r#"the response body does not have element "{selector}""#,
+            ]
+        );
+    }
+
+    #[test]
+    fn failed_send_leaves_no_stale_exchange() {
+        let api =
+            crate::config::Api::parse(&json!({"base_url": "http://127.0.0.1:1/"})).expect("valid");
+        let mut state = State::new(std::collections::BTreeMap::from([(
+            "main".to_string(),
+            crate::state::Instance::Api(std::sync::Arc::new(api)),
+        )]));
+        state.begin("main").expect("ok");
+        let (recipe, _) = state.begin_send("GET", "/p").expect("ok");
+        state.recipe = Some(recipe);
+        state.exchange = Some(crate::state::Exchange {
+            method: "GET".into(),
+            url: "http://earlier/".into(),
+            request_headers: Vec::new(),
+            request_body: None,
+            request_form: crate::state::BodyForm::Raw,
+            status: 200,
+            response_headers: Vec::new(),
+            response_body: String::new(),
+            duration_us: 0,
+            api: "main".into(),
+            sensitive_headers: Vec::new(),
+        });
+        let call = Call::parse(&json!({"args": ["/p", "BAD METHOD"]}));
+        let reply = run(Step::RequestUsing, &mut state, &call);
+        assert!(reply.json().contains("\"fatal\""));
+        assert!(state.recipe.is_none() && state.exchange.is_none());
+    }
+
+    fn state_with_a_request_to(base: &str) -> State {
+        let api = crate::config::Api::parse(&json!({"base_url": base})).expect("valid");
+        let mut state = State::new(std::collections::BTreeMap::from([(
+            "main".to_string(),
+            crate::state::Instance::Api(std::sync::Arc::new(api)),
+        )]));
+        state.begin("main").expect("ok");
+        let (recipe, _) = state.begin_send("GET", "/p").expect("ok");
+        state.recipe = Some(recipe);
+        state
+    }
+
+    fn reply_of(step: Step, state: &mut State, request: &Value) -> Value {
+        serde_json::from_str(&run(step, state, &Call::parse(request)).json()).expect("JSON")
+    }
+
+    #[test]
+    fn a_replay_that_cannot_connect_is_not_yet_transport_and_keeps_the_recipe() {
+        let mut state = state_with_a_request_to("http://127.0.0.1:1/");
+        let v = reply_of(
+            Step::ResponseCode,
+            &mut state,
+            &json!({"args": ["200"], "attempt": 2}),
+        );
+        assert_eq!(v["status"], "not_yet");
+        assert_eq!(v["class"], "transport");
+        assert_eq!(v["options_instance"], "main");
+        assert!(state.exchange.is_none() && state.recipe.is_some());
+    }
+
+    #[test]
+    fn nothing_sent_is_fatal_input_with_the_text_of_the_attempt() {
+        let mut state = state_with_a_request_to("http://127.0.0.1:1/");
+        state.recipe = None;
+        for (attempt, text) in [
+            (1, "no request has been sent yet"),
+            (2, "request has not been sent"),
+        ] {
+            let v = reply_of(
+                Step::ResponseCode,
+                &mut state,
+                &json!({"args": ["200"], "attempt": attempt}),
+            );
+            assert_eq!(
+                (v["status"].as_str(), v["class"].as_str()),
+                (Some("fatal"), Some("input"))
+            );
+            assert_eq!(v["error"], text);
+        }
+    }
+
+    #[test]
+    fn a_mismatch_may_change_and_one_that_cannot_is_fatal_assertion() {
+        let mut state = state_with_a_request_to("http://127.0.0.1:1/");
+        state.exchange = Some(crate::state::Exchange {
+            method: "GET".into(),
+            url: "http://earlier/".into(),
+            request_headers: Vec::new(),
+            request_body: None,
+            request_form: crate::state::BodyForm::Raw,
+            status: 404,
+            response_headers: Vec::new(),
+            response_body: r#"{"n": 1}"#.into(),
+            duration_us: 0,
+            api: "main".into(),
+            sensitive_headers: Vec::new(),
+        });
+        let v = reply_of(Step::ResponseCode, &mut state, &json!({"args": ["200"]}));
+        assert_eq!(
+            (v["status"].as_str(), v["class"].as_str()),
+            (Some("not_yet"), Some("assertion"))
+        );
+        assert_eq!(v["options_instance"], "main");
+        assert!(v["diagnostics"].as_array().is_some_and(Vec::is_empty));
+        let v = reply_of(
+            Step::JsonNodeNotContainsSubstring,
+            &mut state,
+            &json!({"args": ["n", "1"]}),
+        );
+        assert_eq!(
+            (v["status"].as_str(), v["class"].as_str()),
+            (Some("fatal"), Some("assertion"))
+        );
+    }
+
+    #[test]
+    fn a_replay_that_cannot_connect_keeps_what_the_request_registered() {
+        let mut state = state_with_a_request_to("http://127.0.0.1:1/");
+        if let Some(recipe) = state.recipe.as_mut() {
+            recipe
+                .headers
+                .push(("Authorization".into(), "Bearer abc1234".into()));
+            recipe.body = Some(r#"{"token":"t"}"#.into());
+        }
+        let v = reply_of(
+            Step::ResponseCode,
+            &mut state,
+            &json!({"args": ["200"], "attempt": 2}),
+        );
+        assert!(v["secrets"].to_string().contains("abc1234"), "{v}");
+        assert!(v["scan"].to_string().contains(r#"\"token\""#), "{v}");
+    }
+
+    #[test]
+    fn a_step_that_sends_writes_the_response_and_one_that_builds_writes_the_request() {
+        let listed: Vec<Value> = serde_json::from_str(&list_json()).expect("JSON");
+        for spec in &listed {
+            let text = spec["expression"].as_str().expect("expression");
+            let writes = &spec["writes"];
+            if text.starts_with("I request") {
+                assert_eq!(writes, &json!(["response"]), "{text}");
+            } else if spec["reads"] == json!(["response"]) {
+                // An extract or a print reads the response and builds nothing.
+                assert!(writes.is_null(), "{text}");
+            } else if spec["group"] == "srp" {
+                assert!(writes.is_null(), "{text}");
+                assert_eq!(spec["sets_vars"], json!(["{prefix}_*"]), "{text}");
+            } else if spec["kind"] == "action" {
+                assert_eq!(writes, &json!(["request"]), "{text}");
+            }
+        }
+    }
+}

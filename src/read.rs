@@ -6,7 +6,7 @@
 use bddkit_crate_json::path;
 use serde_json::{Value, json};
 
-use crate::assert::{header_values, is_document_error};
+use crate::assert::header_values;
 use crate::markup::{self, BodyKind, MarkupError};
 use crate::reply::{Class, Reply};
 use crate::state::Exchange;
@@ -41,20 +41,9 @@ fn body_kind(ex: &Exchange) -> BodyKind {
 
 pub fn extract_json(ex: &Exchange, p: &str) -> Result<String, Failure> {
     let root = body_json(ex).map_err(assertion)?;
-    // A path ending in `#` is a count, and a count is a number, not a node.
-    // A key named `#` is written `['#']`, which ends in `]`.
-    let found = if p.ends_with('#') {
-        path::count(&root, p).map(|n| n.to_string())
-    } else {
-        path::read(&root, p).map(scalar)
-    };
-    found.map_err(|e| {
-        if is_document_error(&e) {
-            assertion(e.to_string())
-        } else {
-            input(e.to_string())
-        }
-    })
+    path::read(&root, p)
+        .map(scalar)
+        .map_err(|e| assertion(e.to_string()))
 }
 
 /// The value of the first `Set-Cookie` line that sets this cookie.
@@ -280,61 +269,5 @@ mod tests {
         );
         let ex = exchange("text/plain", "x", &[]);
         assert_eq!(print_body_as(&ex, "p").unwrap_err().0, Class::Input);
-    }
-
-    fn accounts() -> Exchange {
-        exchange(
-            "application/json",
-            r#"{"accounts":[{"id":"a","currency":"eur"},{"id":"b","currency":"eur"},{"id":"c","currency":"usd"}]}"#,
-            &[],
-        )
-    }
-
-    #[test]
-    fn extract_stores_a_count_and_zero_is_not_a_failure() {
-        let ex = accounts();
-        assert_eq!(extract_json(&ex, "accounts.#").as_deref(), Ok("3"));
-        assert_eq!(
-            extract_json(&ex, "accounts[currency=eur].#").as_deref(),
-            Ok("2")
-        );
-        assert_eq!(
-            extract_json(&ex, "accounts[currency=gbp].#").as_deref(),
-            Ok("0")
-        );
-        assert_eq!(
-            extract_json(&ex, "missing.#").unwrap_err().0,
-            Class::Assertion
-        );
-    }
-
-    #[test]
-    fn extract_names_a_bad_path_input_and_a_document_problem_assertion() {
-        let ex = accounts();
-        assert_eq!(
-            extract_json(&ex, "accounts[id>1].id").unwrap_err().0,
-            Class::Input
-        );
-        assert_eq!(
-            extract_json(&ex, "accounts[0].id[x=1]").unwrap_err().0,
-            Class::Input
-        );
-        let several = extract_json(&ex, "accounts[currency=eur].id").unwrap_err();
-        assert_eq!(several.0, Class::Assertion);
-        assert!(
-            several.1.contains("2 elements of accounts match"),
-            "{several:?}"
-        );
-    }
-
-    #[test]
-    fn print_body_as_wants_one_node() {
-        let ex = accounts();
-        let (class, message) = print_body_as(&ex, "accounts[currency=eur]").unwrap_err();
-        assert_eq!(class, Class::Input);
-        assert!(
-            message.contains("2 elements of accounts match"),
-            "{message}"
-        );
     }
 }
