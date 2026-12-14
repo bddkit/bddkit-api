@@ -263,16 +263,3 @@
         - '</start.md>; rel="alternate"; type="text/markdown"'
       Vary: Accept, Accept-Encoding
     body: hint
-
-# Three accounts, two eur and one usd, for features/json_paths.feature.
-- request:
-    method: GET
-    path: /accounts
-  response:
-    status: 200
-    headers:
-      Content-Type: application/json
-    body: >
-      {"accounts": [{"id": "acc-eur-1", "currency": "eur"},
-                    {"id": "acc-usd-1", "currency": "usd"},
-                    {"id": "acc-eur-2", "currency": "eur"}]}
