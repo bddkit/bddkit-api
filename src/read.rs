@@ -6,7 +6,7 @@
 use bddkit_crate_json::path;
 use serde_json::{Value, json};
 
-use crate::assert::header_values;
+use crate::assert::{count_is_not_a_node, ends_in_count, header_values, is_document_error};
 use crate::markup::{self, BodyKind, MarkupError};
 use crate::reply::{Class, Reply};
 use crate::state::Exchange;
@@ -41,9 +41,18 @@ fn body_kind(ex: &Exchange) -> BodyKind {
 
 pub fn extract_json(ex: &Exchange, p: &str) -> Result<String, Failure> {
     let root = body_json(ex).map_err(assertion)?;
-    path::read(&root, p)
-        .map(scalar)
-        .map_err(|e| assertion(e.to_string()))
+    let found = if ends_in_count(p) {
+        path::count(&root, p).map(|n| n.to_string())
+    } else {
+        path::read(&root, p).map(scalar)
+    };
+    found.map_err(|e| {
+        if is_document_error(&e) {
+            assertion(e.to_string())
+        } else {
+            input(e.to_string())
+        }
+    })
 }
 
 /// The value of the first `Set-Cookie` line that sets this cookie.
@@ -105,6 +114,10 @@ pub fn print_body(ex: &Exchange) -> Result<Value, Failure> {
 pub fn print_body_as(ex: &Exchange, selector: &str) -> Result<Value, Failure> {
     match body_kind(ex) {
         BodyKind::Json => {
+            path::validate(selector).map_err(|e| input(e.to_string()))?;
+            if ends_in_count(selector) {
+                return Err(input(count_is_not_a_node(selector)));
+            }
             let root = body_json(ex).map_err(input)?;
             let node = path::read(&root, selector).map_err(|e| input(e.to_string()))?;
             let pretty = serde_json::to_string_pretty(node)
@@ -269,5 +282,86 @@ mod tests {
         );
         let ex = exchange("text/plain", "x", &[]);
         assert_eq!(print_body_as(&ex, "p").unwrap_err().0, Class::Input);
+    }
+
+    fn accounts() -> Exchange {
+        exchange(
+            "application/json",
+            r#"{"accounts":[{"id":"a","currency":"eur"},{"id":"b","currency":"eur"},{"id":"c","currency":"usd"}]}"#,
+            &[],
+        )
+    }
+
+    #[test]
+    fn extract_stores_a_count_and_zero_is_not_a_failure() {
+        let ex = accounts();
+        assert_eq!(extract_json(&ex, "accounts.#").as_deref(), Ok("3"));
+        assert_eq!(
+            extract_json(&ex, "accounts[currency=eur].#").as_deref(),
+            Ok("2")
+        );
+        assert_eq!(
+            extract_json(&ex, "accounts[currency=gbp].#").as_deref(),
+            Ok("0")
+        );
+        assert_eq!(
+            extract_json(&ex, "missing.#").unwrap_err().0,
+            Class::Assertion
+        );
+    }
+
+    #[test]
+    fn extract_names_a_bad_path_input_and_a_document_problem_assertion() {
+        let ex = accounts();
+        assert_eq!(
+            extract_json(&ex, "accounts[id>1].id").unwrap_err().0,
+            Class::Input
+        );
+        assert_eq!(
+            extract_json(&ex, "accounts[0].id[x=1]").unwrap_err().0,
+            Class::Input
+        );
+        let several = extract_json(&ex, "accounts[currency=eur].id").unwrap_err();
+        assert_eq!(several.0, Class::Assertion);
+        assert!(
+            several.1.contains("2 elements of accounts match"),
+            "{several:?}"
+        );
+    }
+
+    #[test]
+    fn print_body_as_wants_one_node() {
+        let ex = accounts();
+        let (class, message) = print_body_as(&ex, "accounts[currency=eur]").unwrap_err();
+        assert_eq!(class, Class::Input);
+        assert!(
+            message.contains("2 elements of accounts match"),
+            "{message}"
+        );
+    }
+
+    #[test]
+    fn a_key_that_ends_in_a_hash_is_extracted_and_printed() {
+        let ex = exchange("application/json", r#"{"c#":"senior"}"#, &[]);
+        assert_eq!(extract_json(&ex, "c#").as_deref(), Ok("senior"));
+        assert!(print_body_as(&ex, "c#").is_ok());
+    }
+
+    #[test]
+    fn print_body_as_of_a_count_names_the_count_step() {
+        let (class, message) = print_body_as(&accounts(), "accounts.#").unwrap_err();
+        assert_eq!(class, Class::Input);
+        assert!(message.contains("should have N elements"), "{message}");
+    }
+
+    #[test]
+    fn a_count_path_with_trailing_dots_is_still_a_count() {
+        assert_eq!(extract_json(&accounts(), "accounts.#.").as_deref(), Ok("3"));
+    }
+
+    #[test]
+    fn print_body_as_reports_a_malformed_path_as_such() {
+        let (_, message) = print_body_as(&accounts(), "a[x=.#").unwrap_err();
+        assert!(!message.contains("should have N elements"), "{message}");
     }
 }

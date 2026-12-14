@@ -2,7 +2,7 @@
 //! check reads one `Exchange`; getting a fresh one (attempt 2 onwards) is the
 //! caller's business, see `steps::observe`.
 
-use bddkit_crate_json::{matcher, path};
+use bddkit_crate_json::{PathError, PathErrorKind, matcher, path};
 use regex::Regex;
 use serde_json::Value;
 
@@ -213,73 +213,189 @@ fn node_subject(ex: &Exchange, p: &str) -> Result<Value, AttemptError> {
     body_json(ex)
 }
 
-pub fn json_node_exists(ex: &Exchange, p: &str) -> AttemptResult {
-    path::read(&node_subject(ex, p)?, p)
-        .map(|_| ())
-        .map_err(|e| AttemptError::not_yet(e.to_string()))
+/// Whether the path ends in the `#` step, a count. `#` is one only as a whole
+/// segment, as the crate splits it: `skills.c#` is a key. Empty segments after
+/// it (`a.#.`) are no step, so it still ends the path.
+pub fn ends_in_count(p: &str) -> bool {
+    p.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
+        .strip_suffix('#')
+        .is_some_and(|before| {
+            let before = before.trim_end();
+            before.is_empty() || before.ends_with('.')
+        })
 }
 
-pub fn json_node_not_exists(ex: &Exchange, p: &str) -> AttemptResult {
-    check_not_exists(&node_subject(ex, p)?, p)
+/// What a step that reads nodes says to a count path.
+pub fn count_is_not_a_node(p: &str) -> String {
+    format!(
+        "the path {p:?} ends in #, which is a number and not a node; use a \"should have N elements\" step"
+    )
 }
 
-/// A `null` node exists — this must not treat `null` as absent.
-fn check_not_exists(v: &Value, p: &str) -> AttemptResult {
-    match path::read(v, p) {
-        Err(_) => Ok(()),
-        Ok(node) => Err(AttemptError::not_yet(format!(
-            "    expected: node {p:?} to not exist\n    actual:   {node}"
-        ))),
+/// `node_subject` for the steps that read nodes, not a count.
+fn nodes_of(ex: &Exchange, p: &str) -> Result<Value, AttemptError> {
+    path::validate(p).map_err(|e| AttemptError::input(e.to_string()))?;
+    if ends_in_count(p) {
+        return Err(AttemptError::input(count_is_not_a_node(p)));
+    }
+    body_json(ex)
+}
+
+/// Whether a path error is about the document (nothing there, or too many
+/// nodes) and may change on a later attempt. Anything else is the path itself
+/// being wrong, so a step never passes on it and never retries it. The crate's
+/// `PathErrorKind` is `non_exhaustive`: a kind added later lands on the input
+/// side, never on a pass.
+pub fn is_document_error(e: &PathError) -> bool {
+    matches!(e.kind(), PathErrorKind::NotFound | PathErrorKind::Ambiguous)
+}
+
+fn path_failure(e: &PathError) -> AttemptError {
+    if is_document_error(e) {
+        AttemptError::not_yet(e.to_string())
+    } else {
+        AttemptError::input(e.to_string())
     }
 }
 
+/// The one node a path selects, `None` when it selects none.
+fn read_node<'a>(v: &'a Value, p: &str) -> Result<Option<&'a Value>, AttemptError> {
+    match path::read(v, p) {
+        Ok(node) => Ok(Some(node)),
+        Err(e) if e.kind() == PathErrorKind::NotFound => Ok(None),
+        Err(e) => Err(path_failure(&e)),
+    }
+}
+
+pub fn json_node_exists(ex: &Exchange, p: &str) -> AttemptResult {
+    let root = nodes_of(ex, p)?;
+    if !path::select(&root, p)
+        .map_err(|e| path_failure(&e))?
+        .is_empty()
+    {
+        return Ok(());
+    }
+    // `read` explains why nothing matched (what was found instead).
+    Err(AttemptError::not_yet(
+        path::read(&root, p)
+            .err()
+            .map_or_else(|| format!("node {p:?} does not exist"), |e| e.to_string()),
+    ))
+}
+
+pub fn json_node_not_exists(ex: &Exchange, p: &str) -> AttemptResult {
+    check_not_exists(&nodes_of(ex, p)?, p)
+}
+
+/// A `null` node exists — this must not treat `null` as absent. A path that
+/// cannot be read is never a pass: only an empty selection is.
+fn check_not_exists(v: &Value, p: &str) -> AttemptResult {
+    let nodes = path::select(v, p).map_err(|e| path_failure(&e))?;
+    let actual = match nodes.as_slice() {
+        [] => return Ok(()),
+        [node] => node.to_string(),
+        many => {
+            // The crate caps its own "found" list the same way.
+            const SHOWN: usize = 10;
+            let shown: Vec<String> = many.iter().take(SHOWN).map(ToString::to_string).collect();
+            let more = if many.len() > SHOWN { ", …" } else { "" };
+            format!("{} nodes: {}{more}", many.len(), shown.join(", "))
+        }
+    };
+    Err(AttemptError::not_yet(format!(
+        "    expected: node {p:?} to not exist\n    actual:   {actual}"
+    )))
+}
+
 pub fn json_node_is_null(ex: &Exchange, p: &str) -> AttemptResult {
-    check_is_null(&node_subject(ex, p)?, p)
+    check_is_null(&nodes_of(ex, p)?, p)
 }
 
 pub fn json_node_not_null(ex: &Exchange, p: &str) -> AttemptResult {
-    check_not_null(&node_subject(ex, p)?, p)
+    check_not_null(&nodes_of(ex, p)?, p)
 }
 
 /// "does not exist" and "exists but not null" are different bugs — a missing
 /// node is always its own message, never folded into "not null".
 fn check_is_null(v: &Value, p: &str) -> AttemptResult {
-    match path::read(v, p) {
-        Err(_) => Err(AttemptError::not_yet(format!("node {p:?} does not exist"))),
-        Ok(node) if node.is_null() => Ok(()),
-        Ok(node) => Err(AttemptError::not_yet(format!(
+    match read_node(v, p)? {
+        None => Err(AttemptError::not_yet(format!("node {p:?} does not exist"))),
+        Some(node) if node.is_null() => Ok(()),
+        Some(node) => Err(AttemptError::not_yet(format!(
             "    expected: null\n    actual:   {node}"
         ))),
     }
 }
 
 fn check_not_null(v: &Value, p: &str) -> AttemptResult {
-    match path::read(v, p) {
-        Err(_) => Err(AttemptError::not_yet(format!("node {p:?} does not exist"))),
-        Ok(node) if node.is_null() => Err(AttemptError::not_yet(
+    match read_node(v, p)? {
+        None => Err(AttemptError::not_yet(format!("node {p:?} does not exist"))),
+        Some(node) if node.is_null() => Err(AttemptError::not_yet(
             "    expected: not null\n    actual:   null",
         )),
-        Ok(_) => Ok(()),
+        Some(_) => Ok(()),
     }
 }
 
 pub fn json_node_not_contains(ex: &Exchange, p: &str, needle: &str) -> AttemptResult {
-    check_not_contains_substring(&node_subject(ex, p)?, p, needle)
+    check_not_contains_substring(&nodes_of(ex, p)?, p, needle)
 }
 
 /// A node that isn't a string is a type bug, not a pass — never silently
 /// stringified. A missing node has nothing to contain the substring, so it
-/// passes.
+/// passes; several nodes are a failure, as for the other one-node steps.
 fn check_not_contains_substring(v: &Value, p: &str, needle: &str) -> AttemptResult {
-    match path::read(v, p) {
-        Ok(Value::String(s)) if s.contains(needle) => Err(AttemptError::not_yet(format!(
+    match read_node(v, p)? {
+        Some(Value::String(s)) if s.contains(needle) => Err(AttemptError::not_yet(format!(
             "    node {p:?} should not contain {needle:?}\n    actual:   {s:?}"
         ))),
-        Err(_) | Ok(Value::String(_)) => Ok(()),
-        Ok(other) => Err(AttemptError::assertion(format!(
+        None | Some(Value::String(_)) => Ok(()),
+        Some(other) => Err(AttemptError::assertion(format!(
             "node {p:?} is not a string, got: {other}"
         ))),
     }
+}
+
+/// How a count step compares the number of elements with the one asked for.
+#[derive(Clone, Copy)]
+pub enum Count {
+    Exactly,
+    AtLeast,
+    AtMost,
+}
+
+impl Count {
+    fn holds(self, actual: usize, want: usize) -> bool {
+        match self {
+            Count::Exactly => actual == want,
+            Count::AtLeast => actual >= want,
+            Count::AtMost => actual <= want,
+        }
+    }
+
+    fn words(self) -> &'static str {
+        match self {
+            Count::Exactly => "",
+            Count::AtLeast => "at least ",
+            Count::AtMost => "at most ",
+        }
+    }
+}
+
+/// `the JSON node "{path}" should have [at least|at most] {count} elements`,
+/// counted by the rule of `#`.
+pub fn json_node_count(ex: &Exchange, p: &str, expected: &str, how: Count) -> AttemptResult {
+    let want: usize = expected
+        .parse()
+        .map_err(|_| AttemptError::input(format!("invalid count {expected:?}")))?;
+    let actual = path::count(&node_subject(ex, p)?, p).map_err(|e| path_failure(&e))?;
+    if how.holds(actual, want) {
+        return Ok(());
+    }
+    Err(AttemptError::not_yet(format!(
+        "    expected: node {p:?} to have {}{want} elements\n    actual:   {actual}",
+        how.words()
+    )))
 }
 
 /// The raw-text checks, over the response body or one line of a header.
