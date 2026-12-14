@@ -37,6 +37,25 @@ When I request "/applicants/<<applicantId>>/documents" using HTTP POST
 
 The path is relative to the feature file the step is written in, and `<<variables>>` work in the path and the part name. Attach more than once to send several files, under one part name or several. The part's content type comes from the file extension, `application/octet-stream` when unknown. The multipart `Content-Type` replaces any set by `default_headers` or a header step. A literal path that does not exist stops `bddkit run` before the first request (exit 2); a path holding a `<<variable>>` fails at the step. The file is read when the step runs, so a retried assertion replays the same content, and a failure dump lists each part's name, file name, type and size, never its bytes. Hawk signing of a multipart request is refused. The whole file is held in memory.
 
+### JSON paths
+
+Every step that takes `"<path>"` for the response body reads it with the path grammar of [bddkit-crate-json](https://github.com/bddkit/bddkit-crate-json#paths). The core's variable steps move to the same grammar in bddkit#348. A path is keys and indexes (`a.b[0].c`, `[-1]` counts from the end), and a bracket may hold a filter, `[currency=usd]`, with `=`, `!=`, `<`, `<=`, `>` and `>=`. A filter picks elements by content, so a test does not depend on the order an API returns them in. Conversion functions compare typed values (`[decimal(amount) > 100]`, `[date(createdAt) = '2026-12-01']`), `[a=1][b=2]` narrows a selection, and `#` counts what stands before it: the length of the array after a key, the number of matches after a filter. A trailing `#` is allowed in the count steps and in `extract` (`extract "accounts[currency=usd].#" from JSON as "n"` stores `0` when nothing matches), and inside a filter (`orders[items.# > 2]`). A key literally named `#` is written `['#']`; `a.#` used to read that key and now counts. `#` counts only as a whole segment, so a key that ends in it, such as `c#`, is read as before. The crate README holds the whole grammar, the comparison rules and the error messages.
+
+The steps use the nodes a path selects in two ways:
+
+- `the JSON node "<path>" should exist` wants at least one node and `should not exist` wants none. `the JSON node "accounts[currency != eur]" should not exist` says every account is in euros.
+- `extract … from JSON as …` (and `global`), `should be null`, `should not be null`, `should not contain` and `Print response body as` want exactly one node. No node keeps today's outcome: a failure, except for `should not contain`, which passes. Several fail with the crate's message, for example `2 elements of accounts match currency=eur; narrow the filter or use an index`.
+
+Three steps count, by the rule of `#`, and answer `not_yet`, so they work under `I expect the next assertion to pass within …`:
+
+```gherkin
+Then the JSON node "accounts[currency=usd]" should have 1 elements
+And the JSON node "accounts[currency=eur]" should have at least 2 elements
+And the JSON node "accounts" should have at most 10 elements
+```
+
+A path that is malformed, or a filter that compares a string with a number, is an `input` failure and never a pass, `should not exist` included. A literal path is parsed before the first request, so a typo stops `bddkit run` with exit 2; a path holding a `<<variable>>` is parsed when the step runs. `Print response body as` is not parsed ahead, because for an XML or HTML body its argument is a CSS selector or an XPath.
+
 ## Config
 
 Keys of an `api` resource: `base_url` (required), `timeout_secs`, `default_headers`, `sensitive_headers`, `sensitive_headers_only` and `options` (`polling.timeout_secs` / `polling.interval_ms` for the eventual assertions sent to this API). A scenario reaches any API by name with `I use "<name>" api`; the one instance, or `default_api` when there are several, is current at the start of every scenario. An `srp` resource takes `variant` (required), `prime`, `generator` and `hash`.
