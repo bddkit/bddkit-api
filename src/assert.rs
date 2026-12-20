@@ -213,18 +213,6 @@ fn node_subject(ex: &Exchange, p: &str) -> Result<Value, AttemptError> {
     body_json(ex)
 }
 
-/// Whether the path ends in the `#` step, a count. `#` is one only as a whole
-/// segment, as the crate splits it: `skills.c#` is a key. Empty segments after
-/// it (`a.#.`) are no step, so it still ends the path.
-pub fn ends_in_count(p: &str) -> bool {
-    p.trim_end_matches(|c: char| c == '.' || c.is_whitespace())
-        .strip_suffix('#')
-        .is_some_and(|before| {
-            let before = before.trim_end();
-            before.is_empty() || before.ends_with('.')
-        })
-}
-
 /// What a step that reads nodes says to a count path.
 pub fn count_is_not_a_node(p: &str) -> String {
     format!(
@@ -235,7 +223,7 @@ pub fn count_is_not_a_node(p: &str) -> String {
 /// `node_subject` for the steps that read nodes, not a count.
 fn nodes_of(ex: &Exchange, p: &str) -> Result<Value, AttemptError> {
     path::validate(p).map_err(|e| AttemptError::input(e.to_string()))?;
-    if ends_in_count(p) {
+    if path::ends_in_count(p) {
         return Err(AttemptError::input(count_is_not_a_node(p)));
     }
     body_json(ex)
