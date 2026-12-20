@@ -6,7 +6,7 @@
 use bddkit_crate_json::path;
 use serde_json::{Value, json};
 
-use crate::assert::{count_is_not_a_node, ends_in_count, header_values, is_document_error};
+use crate::assert::{count_is_not_a_node, header_values, is_document_error};
 use crate::markup::{self, BodyKind, MarkupError};
 use crate::reply::{Class, Reply};
 use crate::state::Exchange;
@@ -41,7 +41,7 @@ fn body_kind(ex: &Exchange) -> BodyKind {
 
 pub fn extract_json(ex: &Exchange, p: &str) -> Result<String, Failure> {
     let root = body_json(ex).map_err(assertion)?;
-    let found = if ends_in_count(p) {
+    let found = if path::ends_in_count(p) {
         path::count(&root, p).map(|n| n.to_string())
     } else {
         path::read(&root, p).map(scalar)
@@ -115,7 +115,7 @@ pub fn print_body_as(ex: &Exchange, selector: &str) -> Result<Value, Failure> {
     match body_kind(ex) {
         BodyKind::Json => {
             path::validate(selector).map_err(|e| input(e.to_string()))?;
-            if ends_in_count(selector) {
+            if path::ends_in_count(selector) {
                 return Err(input(count_is_not_a_node(selector)));
             }
             let root = body_json(ex).map_err(input)?;

@@ -579,7 +579,7 @@ pub fn validate(step: Step, request: &Value) -> Result<(), String> {
         return Ok(());
     }
     bddkit_crate_json::path::validate(first).map_err(|e| format!("invalid JSON path: {e}"))?;
-    if one_or_none && assert::ends_in_count(first) {
+    if one_or_none && bddkit_crate_json::path::ends_in_count(first) {
         return Err(assert::count_is_not_a_node(first));
     }
     Ok(())
