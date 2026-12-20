@@ -276,3 +276,96 @@
       {"accounts": [{"id": "acc-eur-1", "currency": "eur"},
                     {"id": "acc-usd-1", "currency": "usd"},
                     {"id": "acc-eur-2", "currency": "eur"}]}
+
+# --- Body and request-building steps, features/body_assertions.feature and
+# features/request_building.feature ----------------------------------------
+
+# A node holding null, and a node that is absent.
+- request:
+    method: GET
+    path: /profile
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: >
+      {"name": "Ada Lovelace", "nickname": null, "bio": "Wrote the first program"}
+
+- request:
+    method: GET
+    path: /no-content
+  response:
+    status: 204
+
+# Answers only a request that carries a Hawk Authorization header.
+- request:
+    method: GET
+    path: /hawk
+    headers:
+      Authorization:
+        matcher: ShouldStartWith
+        value: "Hawk id=\"demo-id\""
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: >
+      {"signed": true}
+
+# Reports how many values the X-Tag header arrived with.
+- request:
+    method: GET
+    path: /tags
+  dynamic_response:
+    engine: lua
+    script: |
+      return {
+        status = 200,
+        headers = { ["Content-Type"] = {"application/json"} },
+        body = { tags = #request.headers["X-Tag"] },
+      }
+
+# Reports how many bytes the request body held.
+- request:
+    method: POST
+    path: /body-size
+  dynamic_response:
+    engine: lua
+    script: |
+      return {
+        status = 200,
+        headers = { ["Content-Type"] = {"application/json"} },
+        body = { bytes = #(request.body_string or "") },
+      }
+
+# --- SRP: fixed salt and server value, features/srp_flow.feature ------------
+
+- request:
+    method: POST
+    path: /srp/register
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: >
+      {"status": "registered"}
+
+- request:
+    method: POST
+    path: /srp/step1
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: >
+      {"salt": "73616c74", "b": "2"}
+
+- request:
+    method: POST
+    path: /srp/step2
+  response:
+    status: 200
+    headers:
+      Content-Type: application/json
+    body: >
+      {"m2": "not-checked"}

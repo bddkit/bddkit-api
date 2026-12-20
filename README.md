@@ -23,6 +23,23 @@ resources:
 
 `bddkit steps list api --config <suite>` and `bddkit steps list srp --config <suite>` print every step the two groups add; `--filter <text>` narrows the list and `-v` adds a line of description under each step. They cover building a request (headers, query, body, form, `I attach the file`), sending it, the response assertions (status, headers, JSON, XML and HTML bodies, with the eventual forms that poll), reading the response (`extract … from JSON`, `from cookies`, `from response header`, `Print response …`), signing the next request with Hawk, and the four SRP steps.
 
+### Request building
+
+- `the "<name>" request header is "<value>"` sets a header and replaces any earlier value of that name. `I add "<value>" to the "<name>" request header` keeps the earlier values and sends the header once more, so the request carries both.
+- `the request body is empty` removes the body, the form and the attached files of the next request.
+- `I sign the next request with Hawk id "<id>" and key "<key>"` signs the next request, and every replay of it under an eventual assertion, with a fresh nonce and timestamp. The key is a `secret` parameter. A request with a form or multipart body is refused.
+
+### Response body assertions
+
+- `the response body should be empty` passes when the body is empty or holds only whitespace. `the response body matches "<pattern>"` and `does not match "<pattern>"` apply a regular expression to the raw body, whatever its content type.
+- `the response body does not contain JSON:` is `contains` inverted: it passes when the doc string is not a subset of the body, by the same loose matching.
+- `the JSON node "<path>" should not exist` passes when the path selects no node, and a node holding null still exists. `should be null` and `should not be null` need exactly one node and fail when there is none. `should not contain "<substring>"` is about a string node: a missing node passes, and a node of another type fails with class `assertion` without a retry.
+- `the response body has element "<selector>"`, `… with text "<text>"` and `does not have element "<selector>"` read an HTML body with a CSS selector and an XML body with an XPath. `with text` compares the text of the matched elements, joined by newlines when there are several, with the expected value, exactly. `extract "<selector>" from response body as "<name>"` stores that same text in a variable.
+
+### SRP
+
+Four steps, in the `srp` group: `I generate an SRP verifier for "<user>" with password "<password>" as "<prefix>"` (with `and salt "<salt>"` to fix the salt), `I start an SRP login as "<prefix>"` and `I complete SRP login "<prefix>" for "<user>" with password "<password>" salt "<salt>" and "<server value>"`. They write `<prefix>_salt`, `<prefix>_verifier`, `<prefix>_A`, `<prefix>_M1`, `<prefix>_M2` and the private `<prefix>_a` and `<prefix>_sessionKey`, which are masked. Between them the scenario sends the requests to the server with the `api` steps. `examples/features/srp_flow.feature` shows the chain.
+
 ### Uploading a file
 
 `I attach the file "<path>" to the request as "<name>"` adds a file part to the request being built; with the form-parameters step the request goes out as `multipart/form-data`, the parameters as its text parts. With no attachment, form parameters stay URL-encoded.
@@ -58,7 +75,39 @@ A path that is malformed, or a filter that compares a string with a number, is a
 
 ## Config
 
-Keys of an `api` resource: `base_url` (required), `timeout_secs`, `default_headers`, `sensitive_headers`, `sensitive_headers_only` and `options` (`polling.timeout_secs` / `polling.interval_ms` for the eventual assertions sent to this API). A scenario reaches any API by name with `I use "<name>" api`; the one instance, or `default_api` when there are several, is current at the start of every scenario. An `srp` resource takes `variant` (required), `prime`, `generator` and `hash`.
+Keys of an `api` resource:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `base_url` | string | required | root URL every request is resolved against; `http://` or `https://` with a host |
+| `timeout_secs` | whole number above 0 | `20` | timeout of one request, in seconds |
+| `default_headers` | map of strings | none | headers sent with every request until a scenario replaces them |
+| `sensitive_headers` | list of strings | none | header names masked in addition to `authorization`, `cookie` and `set-cookie` |
+| `sensitive_headers_only` | list of strings | none | header names masked instead of those three; `[]` masks none. Setting it together with `sensitive_headers` is an error |
+| `options` | map | none | `polling.timeout_secs` and `polling.interval_ms` for the eventual assertions sent to this API; unset, the suite's `options.polling` applies |
+
+Keys of an `srp` resource:
+
+| Key | Type | Default | Meaning |
+|---|---|---|---|
+| `variant` | string | required | `hex-string` or `rfc5054` |
+| `prime` | string or number | the RFC 5054 4096-bit group | group prime, in hexadecimal |
+| `generator` | string or number | `5` | generator, in decimal |
+| `hash` | string | `sha-256` | `sha-1`, `sha-256` or `sha-512` |
+| `options` | map | none | `polling.timeout_secs` and `polling.interval_ms`, as for `api` |
+
+A scenario reaches any API by name with `I use "<name>" api`; the one instance, or `default_api` when there are several, is current at the start of every scenario.
+
+## Failure classes
+
+A failed step carries one of four classes, shown in the failure dump and the reports. A fault inside the plugin itself (an unknown step or instance, a malformed request) shows as `plugin`; a scenario should not reach it.
+
+| Class | When |
+|---|---|
+| `input` | The step cannot run as written: an invalid header name or URL, an attachment that cannot be read; a malformed JSON path, CSS selector, XPath or regular expression; a Hawk or SRP argument that is not valid; `Print response body as` with a path that selects several nodes; or a Hawk request with a form or multipart body. Retrying cannot help. |
+| `transport` | The request got no answer: the connection failed, was refused or timed out. Under an eventual assertion a service that stayed down ends the wait with this class. |
+| `assertion` | The service answered and the answer is not the expected one: a status, header, body or node that differs, a path that selects several nodes where one is needed, or a value that a read step finds missing. Under an eventual assertion it is retried until the time runs out. |
+| `unclassified` | The host failed: the system clock or the system entropy, which Hawk and SRP read. No scenario is expected to produce it. |
 
 ## Privacy
 

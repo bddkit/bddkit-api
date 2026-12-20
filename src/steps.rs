@@ -183,11 +183,11 @@ impl Step {
                 r#"the JSON node "{path}" should not exist"#,
                 "asserts a JSON path selects no node of the response body — a null value still counts as existing",
             ),
-            Step::JsonNodeIsNull => negative_assert_spec(
+            Step::JsonNodeIsNull => assert_spec(
                 r#"the JSON node "{path}" should be null"#,
                 "asserts the one node a JSON path selects is JSON null",
             ),
-            Step::JsonNodeNotNull => negative_assert_spec(
+            Step::JsonNodeNotNull => assert_spec(
                 r#"the JSON node "{path}" should not be null"#,
                 "asserts the one node a JSON path selects is not JSON null",
             ),

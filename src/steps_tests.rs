@@ -32,8 +32,6 @@ fn exactly_these_assertions_are_negative() {
             r#"the "{name}" response header does not contain "{text:any}""#,
             r#"the "{name}" response header does not match "{pattern:any}""#,
             r#"the JSON node "{path}" should not exist"#,
-            r#"the JSON node "{path}" should be null"#,
-            r#"the JSON node "{path}" should not be null"#,
             "the response body does not contain JSON:",
             r#"the JSON node "{path}" should not contain "{substring}""#,
             "the response body should be empty",
