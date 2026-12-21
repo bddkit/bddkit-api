@@ -46,7 +46,10 @@ pub fn compute_m1(
 /// M2 = H(A | M1 | K)
 pub fn compute_m2(p: &SrpParams, a_pub: &BigUint, m1: &BigUint, key: &[u8]) -> BigUint {
     let mut input = a_pub.to_bytes_be();
-    input.extend_from_slice(&m1.to_bytes_be());
+    let width = p.hash.hex_width() / 2;
+    let m1 = m1.to_bytes_be();
+    input.resize(input.len() + width.saturating_sub(m1.len()), 0);
+    input.extend_from_slice(&m1);
     input.extend_from_slice(key);
     BigUint::from_bytes_be(&p.hash.digest(&input))
 }
@@ -61,6 +64,8 @@ mod tests {
     use super::*;
     use crate::srp::{HashAlg, RFC5054_1024_PRIME_HEX, Variant, hex};
     use num_bigint::BigUint;
+
+    const A_PUB_HEX: &[u8] = b"61d5e490f6f1b79547b0704c436f523dd0e560f0c64115bb72557ec44352e8903211c04692272d8b2d1a5358a2cf1b6e0bfcf99f921530ec8e39356179eae45e42ba92aeaced825171e1e8b9af6d9c03e1327f44be087ef06530e69f66615261eef54073ca11cf5858f0edfdfe15efeab349ef5d76988a3672fac47b0769447b";
 
     fn params() -> SrpParams {
         SrpParams {
@@ -98,11 +103,32 @@ mod tests {
     #[test]
     fn u_matches_the_rfc_vector() {
         let p = params();
-        let a_pub = BigUint::parse_bytes(b"61d5e490f6f1b79547b0704c436f523dd0e560f0c64115bb72557ec44352e8903211c04692272d8b2d1a5358a2cf1b6e0bfcf99f921530ec8e39356179eae45e42ba92aeaced825171e1e8b9af6d9c03e1327f44be087ef06530e69f66615261eef54073ca11cf5858f0edfdfe15efeab349ef5d76988a3672fac47b0769447b", 16).expect("valid hex");
+        let a_pub = BigUint::parse_bytes(A_PUB_HEX, 16).expect("valid hex");
         let b_pub = BigUint::parse_bytes(b"bd0c61512c692c0cb6d041fa01bb152d4916a1e77af46ae105393011baf38964dc46a0670dd125b95a981652236f99d9b681cbf87837ec996c6da04453728610d0c6ddb58b318885d7d82c7f8deb75ce7bd4fbaa37089e6f9c6059f388838e7a00030b331eb76840910440b1b27aaeaeeb4012b7d7665238a8e3fb004b117b58", 16).expect("valid hex");
         assert_eq!(
             hex(&compute_u(&p, &a_pub, &b_pub)),
             "ce38b9593487da98554ed47d70a7ae5f462ef019"
+        );
+    }
+
+    #[test]
+    fn m2_pads_m1_to_the_digest_width() {
+        // Expected value computed with Python's hashlib, outside this code.
+        let a_pub = BigUint::parse_bytes(A_PUB_HEX, 16).expect("valid hex");
+        let mut m1 = vec![0x11u8; 32];
+        m1[0] = 0;
+        let p = SrpParams {
+            hash: HashAlg::Sha256,
+            ..params()
+        };
+        assert_eq!(
+            hex(&compute_m2(
+                &p,
+                &a_pub,
+                &BigUint::from_bytes_be(&m1),
+                &[0x22; 32]
+            )),
+            "16a73839681b8740a9e09847bffb19e739ed07205c42bd3a32c789aa232b8224"
         );
     }
 }
