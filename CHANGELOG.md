@@ -7,6 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.1](https://github.com/bddkit/bddkit-api/compare/v0.2.0...v0.2.1) - 2026-12-21
+
+### Fixed
+
+- *(srp)* pad M1 to the digest width in the rfc5054 M2
+- *(steps)* stop marking the two null-value assertions as negative
+- *(deps)* update crates with RustSec advisories or yanked versions
+
+### Other
+
+- *(examples)* show body, request-building and SRP steps against Smocker
+- *(readme)* add config types and defaults, failure classes and the steps the README never named
+- *(assert)* use bddkit-crate-json's ends_in_count instead of a local copy
+- check dependencies with cargo deny
+
 ## [0.2.0](https://github.com/bddkit/bddkit-api/compare/v0.1.1...v0.2.0) - 2026-12-14
 
 ### Added
