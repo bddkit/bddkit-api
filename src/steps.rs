@@ -297,7 +297,7 @@ impl Step {
             ),
             Step::SetBody => build_spec(
                 "the request body is:",
-                "sets the raw body of the next request from the doc string",
+                "sets the raw body of the next request from the doc string, without the line breaks of its delimiters",
             ),
             Step::EmptyBody => build_spec(
                 "the request body is empty",
@@ -759,8 +759,23 @@ fn header_step(state: &mut State, name: &str, value: &str, replace: bool) -> Rep
     reply
 }
 
+/// The host hands a doc string over with the line break after the opening
+/// `"""` and the one before the closing `"""` still attached. Both belong to
+/// the delimiters, so both come off, and only as a pair: a macro's YAML `|`
+/// block ends in a newline of its own, which is part of the text. A block that
+/// also starts with a blank line looks like a framed doc string and loses both.
+fn unframe(text: &str) -> String {
+    if text == "\n" {
+        return String::new();
+    }
+    text.strip_prefix('\n')
+        .and_then(|t| t.strip_suffix('\n'))
+        .unwrap_or(text)
+        .to_string()
+}
+
 fn set_body(state: &mut State, call: &Call) -> Result<Reply, Reply> {
-    let body = call.docstring.clone().ok_or_else(|| {
+    let body = call.docstring.as_deref().map(unframe).ok_or_else(|| {
         Reply::failed(
             Class::Input,
             "step `the request body is:` requires a doc string",
