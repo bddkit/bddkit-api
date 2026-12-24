@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.3.0](https://github.com/bddkit/bddkit-api/compare/v0.2.1...v0.3.0) - 2026-12-24
+
+### Fixed
+
+- *(steps)* [**breaking**] send the request body without the line breaks of the """ lines
+
 ## [0.2.1](https://github.com/bddkit/bddkit-api/compare/v0.2.0...v0.2.1) - 2026-12-21
 
 ### Fixed
