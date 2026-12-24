@@ -66,13 +66,7 @@ async fn a_form_travels_urlencoded_and_a_raw_body_travels_as_written() {
     assert_eq!(form["body"], "a=1&b=x+y");
     assert_eq!(form["content_type"], "application/x-www-form-urlencoded");
     let raw = wire(&events[1]);
-    assert!(
-        raw["body"]
-            .as_str()
-            .expect("body")
-            .contains(r#"{"k": "v"}"#),
-        "{raw}"
-    );
+    assert_eq!(raw["body"], r#"{"k": "v"}"#);
     assert_ne!(raw["content_type"], "application/x-www-form-urlencoded");
     let empty = wire(&events[2]);
     assert_eq!(empty["body"], "");
@@ -157,4 +151,41 @@ async fn a_passed_send_without_evidence_attaches_no_diagnostic() {
     assert_eq!(code, 0);
     let text = std::fs::read_to_string(&events).expect("stream");
     assert!(!text.contains("\"type\":\"evidence\""), "{text}");
+}
+
+/// The line breaks of the `"""` lines are not part of the body; every other one
+/// is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_doc_string_body_loses_only_the_breaks_of_its_delimiters() {
+    let bin = require_bddkit!();
+    let base = common::stub::spawn().await;
+    let feature = scenario(
+        "    Given the request body is:\n      \"\"\"\n      one line\n      \"\"\"\n    When I request \"/wire\" using HTTP POST\n    And the request body is:\n      \"\"\"\n\n      framed by blank lines\n\n      \"\"\"\n    And I request \"/wire\" using HTTP POST\n    And the request body is:\n      \"\"\"\n      \"\"\"\n    And I request \"/wire\" using HTTP POST\n",
+    );
+    let cfg = api_project("req-framing", &base, &feature, "", "");
+    let events = evidence(&bin, &cfg);
+    let bodies: Vec<_> = events.iter().map(|e| wire(e)["body"].clone()).collect();
+    assert_eq!(
+        bodies,
+        [
+            json!("one line"),
+            json!("\nframed by blank lines\n"),
+            json!("")
+        ]
+    );
+}
+
+/// The expected hash is computed outside the plugin, over the body without the
+/// delimiter breaks: `printf 'hawk.1.payload\napplication/json\n{"code":"555555"}\n'
+/// | openssl dgst -sha256 -binary | base64`.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn hawk_hashes_the_bytes_that_are_sent() {
+    let bin = require_bddkit!();
+    let base = common::stub::spawn().await;
+    let feature = scenario(
+        "    Given the \"Content-Type\" request header is \"application/json\"\n    And the request body is:\n      \"\"\"\n      {\"code\":\"555555\"}\n      \"\"\"\n    And I sign the next request with Hawk id \"session-1\" and key \"k\"\n    When I request \"/hawk\" using HTTP POST\n    Then the response code is 200\n    And the response body contains \"6D3/deRsFTDVK+0fkk9VoLwTqj7z9oD8qi7F0WmXlVA=\"\n",
+    );
+    let cfg = api_project("req-hawk", &base, &feature, "", "");
+    let (code, out, err) = run(&bin, &cfg, &[]);
+    assert_eq!(code, 0, "{out}{err}");
 }

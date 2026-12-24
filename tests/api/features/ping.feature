@@ -25,6 +25,17 @@ Feature: basic HTTP steps
       {"id": 42, "received": {"name": "test"}}
       """
 
+  Scenario: the body is sent without the line breaks of its delimiters
+    Given the request body is:
+      """
+      {"name": "test"}
+      """
+    When I request "/wire" using HTTP POST
+    Then the response body contains JSON:
+      """
+      {"body": "{\"name\": \"test\"}"}
+      """
+
   Scenario: array and matchers
     When I request "/users" using HTTP GET
     Then the response code is 200

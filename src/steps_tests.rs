@@ -233,3 +233,12 @@ fn a_key_that_only_ends_in_a_hash_is_a_key() {
         assert!(check(Step::JsonNodeExists, count).is_err(), "{count}");
     }
 }
+
+#[test]
+fn only_the_pair_of_delimiter_breaks_is_taken_off_a_doc_string() {
+    assert_eq!(unframe("\none line\n"), "one line");
+    assert_eq!(unframe("\n\nx\n\n"), "\nx\n");
+    assert_eq!(unframe("\n"), "", "an empty doc string");
+    assert_eq!(unframe("x\n"), "x\n", "a macro's YAML block");
+    assert_eq!(unframe("\nx"), "\nx");
+}

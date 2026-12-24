@@ -26,6 +26,7 @@ resources:
 ### Request building
 
 - `the "<name>" request header is "<value>"` sets a header and replaces any earlier value of that name. `I add "<value>" to the "<name>" request header` keeps the earlier values and sends the header once more, so the request carries both.
+- `the request body is:` sends the doc string as written, blank lines included, without the line break after the opening `"""` and the one before the closing `"""`. A Hawk signature hashes the same bytes. In a macro, a YAML `|` block keeps its final newline, unless it also starts with a blank line: then both come off. `|-` drops the final newline.
 - `the request body is empty` removes the body, the form and the attached files of the next request.
 - `I sign the next request with Hawk id "<id>" and key "<key>"` signs the next request, and every replay of it under an eventual assertion, with a fresh nonce and timestamp. The key is a `secret` parameter. A request with a form or multipart body is refused.
 
